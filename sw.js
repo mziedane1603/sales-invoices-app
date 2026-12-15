@@ -1,5 +1,5 @@
-/* سجلّ — Service Worker (v1.2): الهيكل بيتخزن للتشغيل السريع/الأوفلاين. بيانات Firestore ما بتتخزنش هنا (الكاش بتاعها جوه Firestore نفسه). */
-const VER = 'sijill-v1.2';
+/* سجلّ — Service Worker (v1.1): الهيكل بيتخزن للتشغيل السريع/الأوفلاين. بيانات Firestore ما بتتخزنش هنا (الكاش بتاعها جوه Firestore نفسه). */
+const VER = 'sijill-v1.1';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 const CDN = ['cdnjs.cloudflare.com', 'cdn.jsdelivr.net', 'www.gstatic.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VER).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });

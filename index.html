@@ -961,7 +961,7 @@ function updateSyncStatus(){
   if(!el) return;
   el.innerHTML = connectionOK
     ? 'بيانات مشتركة عبر Firebase <span class="sync-dot"></span>'
-    : 'تعذّر الاتصال بقاعدة البيانات'+(lastListenErr?' <small dir="ltr" style="display:block;opacity:.8">'+lastListenErr+'</small>':'')+' <span class="sync-dot" style="background:#E06A5C"></span>';
+    : 'تعذّر الاتصال بقاعدة البيانات <span class="sync-dot" style="background:#E06A5C"></span>';
 }
 
 function chunkArray(arr, size){
@@ -991,32 +991,26 @@ function scheduleRerender(){
 }
 
 // Live listeners — بتشتغل بعد تسجيل الدخول بس (القواعد بتمنع أي قراءة من غير حساب)
-let LISTENERS = [], lastListenErr = '', listenRetried = false;
-function onListenErr(name, err){
-  connectionOK = false; lastListenErr = name+': '+(err.code||err.message); updateSyncStatus(); console.error(name+' listener error:', err);
-  // القواعد الجديدة ممكن تاخد ثواني تنتشر: نجدّد التوكن ونعيد المحاولة مرة واحدة
-  if(!listenRetried && currentUser && /permission/i.test(String(err.code||err.message))){ listenRetried = true; setTimeout(async()=>{ try{ await auth.currentUser.getIdToken(true); }catch(e){} if(currentUser) startListeners(); }, 3000); }
-  else if(currentUser) toast('تعذّر الاتصال بقاعدة البيانات: '+(err.code||err.message),'warn');
-}
+let LISTENERS = [];
 function stopListeners(){ LISTENERS.forEach(u=>{ try{ u(); }catch(e){} }); LISTENERS = []; }
 function startListeners(){
   stopListeners();
   LISTENERS.push(invoicesCol.onSnapshot(snap=>{
     INVOICES = snap.docs.map(d=>d.data());
     connectionOK = true; updateSyncStatus(); scheduleRerender();
-  }, err=>onListenErr('invoices',err)));
+  }, err=>{ connectionOK = false; updateSyncStatus(); console.error('invoices listener error:', err); if(currentUser) toast('تعذّر الاتصال بقاعدة البيانات: '+err.message,'warn'); }));
   LISTENERS.push(returnsCol.onSnapshot(snap=>{
     RETURNS = snap.docs.map(d=>d.data());
     connectionOK = true; updateSyncStatus(); scheduleRerender();
-  }, err=>onListenErr('returns',err)));
+  }, err=>{ connectionOK = false; updateSyncStatus(); console.error('returns listener error:', err); if(currentUser) toast('تعذّر الاتصال بقاعدة بيانات المردودات: '+err.message,'warn'); }));
   LISTENERS.push(customerStatusCol.onSnapshot(snap=>{
     const map = {}; snap.docs.forEach(d=>{ map[d.id] = d.data(); });
     CUSTOMER_STATUS = map; scheduleRerender();
-  }, err=>onListenErr('customerStatus',err)));
+  }, err=>console.error('customer status listener error:', err)));
   LISTENERS.push(metaDocRef.onSnapshot(doc=>{
     DEFS = doc.exists ? Object.assign({controls:[],distributors:[]}, doc.data()) : {controls:[],distributors:[]};
     connectionOK = true; updateSyncStatus(); scheduleRerender();
-  }, err=>onListenErr('meta',err)));
+  }, err=>{ connectionOK = false; updateSyncStatus(); console.error('meta listener error:', err); }));
 }
 
 async function saveDefs(){
@@ -3303,7 +3297,7 @@ function addOneDayISO(iso){
 renderDashboard();
 
 /* ---------- PWA: تسجيل الـ Service Worker وزر التثبيت ---------- */
-const APP_VERSION = '1.2';
+const APP_VERSION = '1.1';
 (function(){
   if('serviceWorker' in navigator && (location.protocol==='https:' || location.hostname==='localhost')){
     window.addEventListener('load', ()=>navigator.serviceWorker.register('sw.js').catch(e=>console.warn('SW', e)));
