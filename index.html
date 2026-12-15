@@ -300,6 +300,8 @@
     .modal{padding:18px;}
     .toast{inset-inline:12px;max-width:none;}
     .user-badge-info{display:none;}
+    .kpi-grid{grid-template-columns:repeat(2,1fr);gap:10px;}
+    .kpi .value{font-size:20px;}
   }
   @media (display-mode:standalone){ body{overscroll-behavior-y:contain;} }
   .menu-btn{display:none;align-items:center;justify-content:center;width:38px;height:38px;border-radius:9px;background:var(--surface);border:1px solid var(--border);margin-bottom:10px;}
@@ -404,6 +406,10 @@
       <a href="#" class="nav-item" data-view="reports">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v16H4z"/><path d="M8 16v-4M12 16V8m4 8v-6"/></svg>
         التقارير
+      </a>
+      <a href="#" class="nav-item" data-view="mgmt">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-6"/></svg>
+        تقارير الإدارة
       </a>
       <a href="#" class="nav-item" data-view="data">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
@@ -598,6 +604,12 @@
     </section>
 
     <!-- ================= REPORTS ================= -->
+    <section class="view" id="view-mgmt">
+      <div class="topbar"><div><h1>تقارير الإدارة</h1><p>أعمار الفواتير المفتوحة، تحليل العملاء، ومقارنة الشهور</p></div></div>
+      <div class="row" id="mgTabs" style="margin-bottom:14px;flex-wrap:wrap;gap:8px"></div>
+      <div id="mgBody"></div>
+    </section>
+
     <section class="view" id="view-reports">
       <div class="topbar">
         <div>
@@ -985,6 +997,7 @@ function scheduleRerender(){
     else if(v==='returns') renderRetTable();
     else if(v==='definitions') renderDefinitions();
     else if(v==='reports'){ renderReports(); renderCustomerReport(); }
+    else if(v==='mgmt'){ renderMgmt(); }
     else if(v==='users') renderUsers();
     else if(v==='data' && isAdmin()) renderDateGroups();
   }, 300);
@@ -1341,6 +1354,7 @@ document.getElementById('nav').addEventListener('click', (e)=>{
   if(view==='returns') renderReturnsView();
   if(view==='definitions') renderDefinitions();
   if(view==='reports'){ renderReports(); renderCustomerReport(); }
+  if(view==='mgmt') renderMgmt();
   if(view==='users' && isAdmin()) renderUsers();
   if(view==='data' && isAdmin()) renderDateGroups();
 });
@@ -2205,6 +2219,111 @@ document.getElementById('addUserBtn').addEventListener('click', async ()=>{
   }catch(e){ infoBox.className = 'note warn'; infoBox.textContent = 'تعذّر إنشاء الحساب: '+authMsg(e); }
 });
 
+
+/* ==========================================================================
+   تقارير الإدارة: أعمار الفواتير المفتوحة · العملاء · المقارنات
+   ========================================================================== */
+const mgS = { tab:'aging', dim:'distributor', period:'month', cdim:'distributor' };
+const MGC = ['#0F7A6B','#2E6FA7','#D68910','#8E6FBF','#C0392B','#12A594','#7A8A90','#E88AAE'];
+const mgToday = () => dateObjToISO(new Date());
+const mgDays = (a,b) => Math.round((new Date(b+'T00:00:00')-new Date(a+'T00:00:00'))/86400000);
+const mgAdd = (s,n) => { const d = new Date(s+'T00:00:00'); d.setDate(d.getDate()+n); return dateObjToISO(d); };
+const mgMonths = n => { const o=[], d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-(n-1)); for(let i=0;i<n;i++){ o.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')); d.setMonth(d.getMonth()+1); } return o; };
+const mgK = v => { v=Number(v)||0; const a=Math.abs(v); return a>=1e6 ? (v/1e6).toFixed(1)+'م' : a>=1e3 ? Math.round(v/1e3)+'ك' : String(Math.round(v)); };
+const mgCust = r => r.custCode ? String(r.custCode) : String(r.customer||'-');
+const mgDimLabels = { distributor:'الموزع', control:'الكنترول', customer:'العميل', payStatus:'حالة الدفع' };
+const mgSel = (id, val, opts) => `<select id="${id}" class="inline-select">${opts.map(([v,l])=>`<option value="${v}" ${val===v?'selected':''}>${l}</option>`).join('')}</select>`;
+const mgKpi = (l,v,s,warn) => `<div class="kpi ${warn?'warn':''}"><div class="label">${l}</div><div class="value">${v}</div><div class="sub">${s||'&nbsp;'}</div></div>`;
+const mgPct = (a,b) => b ? ((a/b-1)*100) : null;
+const mgArrow = p => p===null ? '-' : `<span style="color:${p>=0?'var(--brand-dark)':'var(--danger)'};font-weight:800">${p>=0?'▲':'▼'} ${Math.abs(p).toFixed(0)}%</span>`;
+const mgLbl = { id:'mgLbl', afterDatasetsDraw(ch){
+  const c=ch.ctx, col=getComputedStyle(ch.canvas).color||'#333', horiz=ch.options.indexAxis==='y'; c.save(); c.font='700 11px sans-serif';
+  ch.data.datasets.forEach((ds,di)=>{ const m=ch.getDatasetMeta(di); if(m.hidden) return; m.data.forEach((el,i)=>{ const v=ds.data[i]; if(!v) return; const p=el.tooltipPosition(); c.fillStyle=ds.lblColor||col;
+    if(horiz){ c.textAlign='left'; c.textBaseline='middle'; c.fillText(mgK(v),p.x+5,p.y); } else { c.textAlign='center'; c.textBaseline='bottom'; c.fillText(mgK(v),p.x,p.y-4); } }); });
+  c.restore(); } };
+let mgChart = null;
+function mgDraw(id, type, data, opts){ if(mgChart){ try{ mgChart.destroy(); }catch(e){} mgChart=null; } const el=document.getElementById(id); if(!el) return; mgChart = new Chart(el,{type,data,plugins:[mgLbl],options:Object.assign({responsive:true,maintainAspectRatio:false,plugins:{legend:{position:'bottom',labels:{boxWidth:10}}}},opts||{})}); }
+const mgTable = (head, rows, empty) => `<div class="table-scroll"><table><thead><tr>${head.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.length?rows.join(''):`<tr><td colspan="${head.length}" style="text-align:center;padding:18px;color:var(--ink-faint)">${empty||'لا توجد بيانات'}</td></tr>`}</tbody></table></div>`;
+
+/* 1) أعمار الفواتير المفتوحة */
+function mgAging(){
+  const t = mgToday(), dim = mgS.dim, B = [[0,30,'0-30'],[31,60,'31-60'],[61,90,'61-90'],[91,1e9,'+90']];
+  const open = INVOICES.filter(r=>Number(r.closed)!==1 && r.date).map(r=>({r, age:Math.max(0,mgDays(r.date,t)), v:Number(r.total)||0}));
+  const bi = a => B.findIndex(b=>a>=b[0] && a<=b[1]);
+  const tot = open.reduce((s,x)=>s+x.v,0), over60 = open.filter(x=>x.age>60).reduce((s,x)=>s+x.v,0), bucketTot = B.map((b,i)=>open.filter(x=>bi(x.age)===i).reduce((s,x)=>s+x.v,0));
+  const g = {}; open.forEach(x=>{ const k = (dim==='customer' ? (x.r.customer||'-') : x.r[dim]) || 'غير محدد'; const o = g[k] = g[k] || {k, n:0, v:0, b:[0,0,0,0]}; o.n++; o.v+=x.v; o.b[bi(x.age)]+=x.v; });
+  const rows = Object.values(g).sort((a,b)=>b.v-a.v), oldest = open.slice().sort((a,b)=>b.age-a.age).slice(0,15);
+  mgAging.rows = rows; mgAging.oldest = oldest;
+  return `
+    <div class="kpi-grid">${mgKpi('فواتير مفتوحة', fmtNum(open.length), 'بقيمة '+fmtNum(tot))}${mgKpi('أكبر من 60 يوم', fmtNum(over60), tot?(over60/tot*100).toFixed(0)+'% من المفتوح':'', over60>0)}${mgKpi('أقدم فاتورة', oldest.length?oldest[0].age+' يوم':'-', oldest.length?esc(oldest[0].r.customer||''):'')}</div>
+    <div class="card"><h3 style="margin:0 0 8px">⏳ قيمة المفتوح حسب العمر</h3><div style="height:230px"><canvas id="mgCanvas"></canvas></div></div>
+    <div class="card"><div class="row" style="align-items:end;margin-bottom:10px"><div class="field"><label>التجميع حسب</label>${mgSel('mgDim',dim,Object.entries(mgDimLabels))}</div><button class="btn btn-sm" id="mgExport">⬇ Excel</button></div>
+      ${mgTable([mgDimLabels[dim],'فواتير','القيمة',...B.map(b=>b[2]+' يوم'),'+60 %'], rows.map(o=>`<tr><td>${esc(o.k)}</td><td>${fmtNum(o.n)}</td><td><b>${fmtNum(o.v)}</b></td>${o.b.map((x,i)=>`<td style="${i>=2&&x>0?'color:var(--danger);font-weight:700':''}">${x?fmtNum(x):'-'}</td>`).join('')}<td>${o.v?((o.b[2]+o.b[3])/o.v*100).toFixed(0)+'%':'-'}</td></tr>`),'مفيش فواتير مفتوحة 🎉')}</div>
+    <div class="card"><h3 style="margin:0 0 8px">🕰️ أقدم 15 فاتورة مفتوحة</h3>${mgTable(['الفاتورة','العميل','الموزع','التاريخ','العمر','القيمة'], oldest.map(x=>`<tr><td>${esc(x.r.code)}</td><td>${esc(x.r.customer||'')}</td><td>${esc(x.r.distributor||'')}</td><td>${fmtDate(x.r.date)}</td><td style="color:${x.age>60?'var(--danger)':'inherit'};font-weight:700">${x.age} يوم</td><td>${fmtNum(x.v)}</td></tr>`))}</div>`;
+}
+mgAging.after = () => mgDraw('mgCanvas','bar',{labels:['0-30 يوم','31-60','61-90','+90'],datasets:[{label:'قيمة مفتوحة',data:(()=>{ const t=mgToday(); const a=[0,0,0,0]; INVOICES.filter(r=>Number(r.closed)!==1&&r.date).forEach(r=>{ const d=Math.max(0,mgDays(r.date,t)); a[d<=30?0:d<=60?1:d<=90?2:3]+=Number(r.total)||0; }); return a.map(Math.round); })(),backgroundColor:['#0F7A6B','#D68910','#E07B39','#C0392B'],borderRadius:6}]},{plugins:{legend:{display:false}},layout:{padding:{top:18}}});
+
+/* 2) العملاء */
+function mgCustomers(){
+  const t = mgToday(), per = mgS.period, from = per==='month' ? t.slice(0,7)+'-01' : per==='q' ? mgAdd(t,-89) : t.slice(0,4)+'-01-01';
+  const all = {}, ret = {};
+  INVOICES.forEach(r=>{ if(!r.date) return; const k=mgCust(r), o = all[k] = all[k] || {k, name:r.customer||k, first:r.date, last:r.date, per:0, n:0, v180:0}; const v=Number(r.total)||0; if(r.date<o.first) o.first=r.date; if(r.date>o.last) o.last=r.date; if(r.date>=from){ o.per+=v; o.n++; } if(r.date>=mgAdd(t,-240)) o.v180+=v; });
+  RETURNS.forEach(r=>{ if(r.date>=from){ const k=mgCust(r); ret[k]=(ret[k]||0)+(Number(r.total)||0); } });
+  const active = Object.values(all).filter(o=>o.n>0).sort((a,b)=>b.per-a.per), total = active.reduce((s,o)=>s+o.per,0), top10 = active.slice(0,10).reduce((s,o)=>s+o.per,0);
+  const fresh = active.filter(o=>o.first>=from), lost = Object.values(all).filter(o=>o.last<=mgAdd(t,-60) && o.last>=mgAdd(t,-240)).sort((a,b)=>b.v180-a.v180);
+  mgCustomers.top = active.slice(0,10); mgCustomers.act = active; mgCustomers.lost = lost; mgCustomers.ret = ret;
+  return `
+    <div class="kpi-grid">${mgKpi('عملاء نشطين', fmtNum(active.length), 'اشتروا في الفترة')}${mgKpi('تركّز أعلى 10', total?(top10/total*100).toFixed(0)+'%':'-', 'من مبيعات الفترة', total && top10/total>.6)}${mgKpi('عملاء جدد', fmtNum(fresh.length), 'أول فاتورة في الفترة')}${mgKpi('عملاء وقفوا', fmtNum(lost.length), 'مفيش فاتورة بقالها +60 يوم', lost.length>0)}</div>
+    <div class="card"><div class="row" style="align-items:end"><div class="field"><label>الفترة</label>${mgSel('mgPer',per,[['month','الشهر ده'],['q','آخر 90 يوم'],['year','السنة دي']])}</div><button class="btn btn-sm" id="mgExport">⬇ Excel</button></div></div>
+    <div class="card"><h3 style="margin:0 0 8px">🏆 أعلى 10 عملاء</h3><div style="height:${Math.max(200,mgCustomers.top.length*34)}px"><canvas id="mgCanvas"></canvas></div></div>
+    <div class="card"><h3 style="margin:0 0 8px">أعلى 20 عميل — مبيعات ومردودات</h3>${mgTable(['العميل','فواتير','المبيعات','النسبة','المردودات','مردود %','آخر شراء'], active.slice(0,20).map(o=>{ const rv=ret[o.k]||0; return `<tr><td>${esc(o.name)}</td><td>${o.n}</td><td><b>${fmtNum(o.per)}</b></td><td>${total?(o.per/total*100).toFixed(1)+'%':'-'}</td><td>${rv?fmtNum(rv):'-'}</td><td style="${o.per&&rv/o.per>.1?'color:var(--danger);font-weight:700':''}">${o.per?(rv/o.per*100).toFixed(1)+'%':'-'}</td><td>${fmtDate(o.last)}</td></tr>`; }))}</div>
+    <div class="card"><h3 style="margin:0 0 4px">⚠️ عملاء وقفوا يشتروا</h3><div class="note" style="margin-bottom:10px">اشتروا خلال آخر 240 يوم وبقالهم أكتر من 60 يوم من غير فاتورة. مرتبين بقيمة مشترياتهم.</div>${mgTable(['العميل','آخر شراء','من','مشترياته (240 يوم)'], lost.slice(0,25).map(o=>`<tr><td>${esc(o.name)}</td><td>${fmtDate(o.last)}</td><td style="color:var(--danger);font-weight:700">${mgDays(o.last,t)} يوم</td><td>${fmtNum(o.v180)}</td></tr>`),'مفيش عملاء وقفوا 🎉')}</div>`;
+}
+mgCustomers.after = () => { const tp = mgCustomers.top || []; mgDraw('mgCanvas','bar',{labels:tp.map(o=>o.name),datasets:[{label:'مبيعات',data:tp.map(o=>Math.round(o.per)),backgroundColor:'#0F7A6B',borderRadius:5}]},{indexAxis:'y',plugins:{legend:{display:false}},layout:{padding:{right:36}}}); };
+
+/* 3) المقارنات */
+function mgCompare(){
+  const t = mgToday(), ms = mgMonths(13), by = {}; ms.forEach(m=>by[m]={s:0,r:0,n:0});
+  INVOICES.forEach(r=>{ const m=(r.date||'').slice(0,7); if(by[m]){ by[m].s+=Number(r.total)||0; by[m].n++; } });
+  RETURNS.forEach(r=>{ const m=(r.date||'').slice(0,7); if(by[m]) by[m].r+=Number(r.total)||0; });
+  const cur = ms[12], prev = ms[11], ly = ms[0];
+  const day = Number(t.slice(8,10)), prevStart = prev+'-01', prevSame = prev+'-'+String(Math.min(day,new Date(Number(prev.slice(0,4)),Number(prev.slice(5,7)),0).getDate())).padStart(2,'0');
+  const mtd = by[cur].s, mtdPrev = INVOICES.filter(r=>r.date>=prevStart && r.date<=prevSame).reduce((s,r)=>s+(Number(r.total)||0),0);
+  const dim = mgS.cdim, g = {};
+  const add = (arr,f)=>arr.forEach(r=>{ const m=(r.date||'').slice(0,7); if(m!==cur && m!==prev) return; const k=r[dim]||'غير محدد', o=g[k]=g[k]||{k,s:0,sp:0,r:0}; f(o,r,m); });
+  add(INVOICES,(o,r,m)=>{ if(m===cur) o.s+=Number(r.total)||0; else o.sp+=Number(r.total)||0; }); add(RETURNS,(o,r,m)=>{ if(m===cur) o.r+=Number(r.total)||0; });
+  const rows = Object.values(g).sort((a,b)=>b.s-a.s);
+  mgCompare.ms = ms; mgCompare.by = by; mgCompare.rows = rows;
+  return `
+    <div class="kpi-grid">${mgKpi('مبيعات الشهر لحد النهارده', fmtNum(mtd), 'مقابل نفس الفترة الشهر اللي فات: '+mgArrow(mgPct(mtd,mtdPrev)))}${mgKpi('الشهر اللي فات (كامل)', fmtNum(by[prev].s), 'مردودات '+fmtNum(by[prev].r))}${mgKpi('نفس الشهر السنة اللي فاتت', fmtNum(by[ly].s), 'الشهر ده بالكامل: '+mgArrow(mgPct(by[cur].s,by[ly].s)))}</div>
+    <div class="card"><h3 style="margin:0 0 8px">📈 المبيعات والمردودات — آخر 12 شهر</h3><div style="height:260px"><canvas id="mgCanvas"></canvas></div></div>
+    <div class="card"><h3 style="margin:0 0 8px">الشهور بالتفصيل</h3><div class="row" style="justify-content:flex-end;margin-bottom:8px"><button class="btn btn-sm" id="mgExport">⬇ Excel</button></div>
+      ${mgTable(['الشهر','فواتير','المبيعات','المردودات','الصافي','مردود %','متوسط الفاتورة','عن الشهر اللي قبله','عن نفس الشهر السنة اللي فاتت'], ms.slice(1).reverse().map(m=>{ const i=ms.indexOf(m), o=by[m], p=by[ms[i-1]], y=by[ms[i-12]]; return `<tr><td>${m}</td><td>${fmtNum(o.n)}</td><td><b>${fmtNum(o.s)}</b></td><td>${fmtNum(o.r)}</td><td>${fmtNum(o.s-o.r)}</td><td>${o.s?(o.r/o.s*100).toFixed(1)+'%':'-'}</td><td>${o.n?fmtNum(o.s/o.n):'-'}</td><td>${mgArrow(mgPct(o.s,p&&p.s))}</td><td>${y?mgArrow(mgPct(o.s,y.s)):'-'}</td></tr>`; }))}</div>
+    <div class="card"><div class="row" style="align-items:end;margin-bottom:10px"><div class="field"><label>الشهر ده مقابل اللي فات حسب</label>${mgSel('mgCDim',dim,[['distributor','الموزع'],['control','الكنترول'],['payStatus','حالة الدفع'],['city','المدينة']])}</div></div>
+      ${mgTable(['','مبيعات الشهر','الشهر اللي فات (كامل)','التغيير','مردودات الشهر','مردود %'], rows.map(o=>`<tr><td>${esc(o.k)}</td><td><b>${fmtNum(o.s)}</b></td><td>${fmtNum(o.sp)}</td><td>${mgArrow(mgPct(o.s,o.sp))}</td><td>${o.r?fmtNum(o.r):'-'}</td><td style="${o.s&&o.r/o.s>.1?'color:var(--danger);font-weight:700':''}">${o.s?(o.r/o.s*100).toFixed(1)+'%':'-'}</td></tr>`))}<div class="note" style="margin-top:8px">ملحوظة: الشهر ده لسه ما خلصش، فمقارنته بالشهر اللي فات الكامل متأثرة بعدد الأيام.</div></div>`;
+}
+mgCompare.after = () => { const ms=mgCompare.ms.slice(1), by=mgCompare.by; mgDraw('mgCanvas','bar',{labels:ms.map(m=>m.slice(2)),datasets:[{label:'مبيعات',data:ms.map(m=>Math.round(by[m].s)),backgroundColor:'#0F7A6B',borderRadius:5},{label:'مردودات',data:ms.map(m=>Math.round(by[m].r)),backgroundColor:'#C0392B',borderRadius:5,lblColor:'#C0392B'}]},{layout:{padding:{top:18}}}); };
+
+function mgExportXlsx(){
+  const wb = XLSX.utils.book_new(); let rows = [], name = 'تقرير';
+  if(mgS.tab==='aging'){ name='أعمار_الفواتير_المفتوحة'; rows = (mgAging.rows||[]).map(o=>({[mgDimLabels[mgS.dim]]:o.k,'عدد':o.n,'القيمة':Math.round(o.v),'0-30':Math.round(o.b[0]),'31-60':Math.round(o.b[1]),'61-90':Math.round(o.b[2]),'+90':Math.round(o.b[3])})); }
+  if(mgS.tab==='cust'){ name='تقرير_العملاء'; rows = (mgCustomers.act||[]).map(o=>({'العميل':o.name,'فواتير':o.n,'المبيعات':Math.round(o.per),'المردودات':Math.round(mgCustomers.ret[o.k]||0),'آخر شراء':o.last})); }
+  if(mgS.tab==='cmp'){ name='مقارنة_الشهور'; rows = mgCompare.ms.slice(1).map(m=>({'الشهر':m,'فواتير':mgCompare.by[m].n,'المبيعات':Math.round(mgCompare.by[m].s),'المردودات':Math.round(mgCompare.by[m].r)})); }
+  if(!rows.length){ toast('لا توجد بيانات للتصدير','warn'); return; }
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'تقرير'); XLSX.writeFile(wb, name+'.xlsx');
+}
+function renderMgmt(){
+  const host = document.getElementById('mgBody'); if(!host) return;
+  const tabs = [['aging','⏳ أعمار الفواتير المفتوحة'],['cust','👥 العملاء'],['cmp','📈 المقارنات']];
+  document.getElementById('mgTabs').innerHTML = tabs.map(([k,l])=>`<button class="btn btn-sm ${mgS.tab===k?'btn-primary':''}" data-mg="${k}">${l}</button>`).join('');
+  const f = { aging:mgAging, cust:mgCustomers, cmp:mgCompare }[mgS.tab];
+  host.innerHTML = f();
+  document.querySelectorAll('[data-mg]').forEach(b=>b.addEventListener('click',()=>{ mgS.tab=b.dataset.mg; renderMgmt(); }));
+  const on = (id,fn)=>{ const e=document.getElementById(id); if(e) e.addEventListener('change',()=>{ fn(e.value); renderMgmt(); }); };
+  on('mgDim',v=>mgS.dim=v); on('mgPer',v=>mgS.period=v); on('mgCDim',v=>mgS.cdim=v);
+  const ex = document.getElementById('mgExport'); if(ex) ex.addEventListener('click', mgExportXlsx);
+  if(f.after) f.after();
+}
 
 /* ==========================================================================
    REPORTS
@@ -3303,7 +3422,7 @@ function addOneDayISO(iso){
 renderDashboard();
 
 /* ---------- PWA: تسجيل الـ Service Worker وزر التثبيت ---------- */
-const APP_VERSION = '1.3';
+const APP_VERSION = '1.4';
 (function(){
   if('serviceWorker' in navigator && (location.protocol==='https:' || location.hostname==='localhost')){
     window.addEventListener('load', ()=>navigator.serviceWorker.register('sw.js').catch(e=>console.warn('SW', e)));
