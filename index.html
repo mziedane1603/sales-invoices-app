@@ -412,10 +412,6 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
         استيراد وتصدير
       </a>
-      <a href="#" class="nav-item" data-view="fin">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/><path d="M6 15h4"/></svg>
-        المالية
-      </a>
       <a href="#" class="nav-item" data-view="audit" id="navAuditLink" style="display:none">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>
         سجل العمليات
@@ -609,12 +605,6 @@
     </section>
 
     <!-- ================= REPORTS ================= -->
-    <section class="view" id="view-fin">
-      <div class="topbar"><div><h1>المالية</h1><p>إقفال الشهر، كشف حساب الموزعين، وتوزيع نقدي/آجل — للمدير المالي</p></div></div>
-      <div class="row" id="finTabs" style="margin-bottom:14px;flex-wrap:wrap;gap:8px"></div>
-      <div id="finBody"></div>
-    </section>
-
     <section class="view" id="view-reports">
       <div class="topbar">
         <div>
@@ -1271,6 +1261,14 @@ document.getElementById('auditXlsx').addEventListener('click', ()=>{
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'سجل العمليات'); XLSX.writeFile(wb, 'audit_log.xlsx');
 });
 
+// فشل الكتابة: بنرجّع القيم القديمة محليًا، نعرض الخطأ، ونوقف باقي الـ handler (عشان ماتظهرش رسالة "تم" غلط)
+function writeFail(msg){ const e = new Error(msg); e.__writeFail = true; return e; }
+window.addEventListener('unhandledrejection', ev=>{ if(ev.reason && ev.reason.__writeFail) ev.preventDefault(); });
+function explainWriteErr(e){
+  return (e && e.code==='permission-denied') ? 'رفضتها قواعد الحماية (غالبًا فاتورة قديمة بياناتها مش مطابقة — انشر قواعد v1.10)' : ((e && e.message) || String(e));
+}
+function rerenderAll(){ try{ renderTable(); }catch(_){} try{ renderRetTable(); }catch(_){} try{ renderDashboard(); }catch(_){} }
+
 // Update one record's fields (optimistic local update + Firestore write).
 async function updateRecordFields(col, arr, code, fields){
   const rec = arr.find(r=>Number(r.code)===Number(code));
@@ -1280,28 +1278,47 @@ async function updateRecordFields(col, arr, code, fields){
     await col.doc(String(code)).set(fields, { merge:true });
     logAudit('edit', audEntityOf(col), `${col===invoicesCol?'فاتورة':'مرتجع'} ${code}`, { detail: Object.keys(fields).map(k=>`${k}: ${before[k]==null?'—':before[k]} ← ${fields[k]==null?'—':fields[k]}`).join(' | ') });
   }catch(e){
-    toast('تعذّر حفظ التعديل: '+e.message,'warn');
+    if(rec) Object.keys(before).forEach(k=>{ if(before[k]===undefined) delete rec[k]; else rec[k] = before[k]; });
+    toast('❌ لم يتم الحفظ ('+code+'): '+explainWriteErr(e), 'warn');
+    rerenderAll();
+    throw writeFail('write failed');
   }
 }
 async function updateInvoiceFields(code, fields){ return updateRecordFields(invoicesCol, INVOICES, code, fields); }
 async function updateReturnFields(code, fields){ return updateRecordFields(returnsCol, RETURNS, code, fields); }
 
 // Apply the same field(s) to many records at once (bulk actions).
+// لو الـ batch فشل (سجل واحد مخالف بيوقّع الباتش كله) بنجرّب كل سجل لوحده ونرجّع القديم للفاشلين بس.
 async function bulkUpdateRecords(col, arr, codes, fields){
-  codes.forEach(code=>{
+  const all = Array.from(codes), before = new Map();
+  all.forEach(code=>{
     const rec = arr.find(r=>Number(r.code)===Number(code));
-    if(rec) Object.assign(rec, fields);
+    if(rec){ const o = {}; Object.keys(fields).forEach(k=>{ o[k] = rec[k]; }); before.set(code, o); Object.assign(rec, fields); }
   });
-  try{
-    for(const chunk of chunkArray(Array.from(codes), 450)){
+  const failed = []; let lastErr = null;
+  for(const chunk of chunkArray(all, 450)){
+    try{
       const batch = db.batch();
       chunk.forEach(code=>batch.set(col.doc(String(code)), fields, { merge:true }));
       await batch.commit();
+    }catch(e){
+      lastErr = e;
+      for(const code of chunk){
+        try{ await col.doc(String(code)).set(fields, { merge:true }); }catch(e2){ failed.push(code); lastErr = e2; }
+      }
     }
-    const all = Array.from(codes);
-    logAudit('bulkEdit', audEntityOf(col), 'تعديل جماعي', { count: all.length, detail: 'الحقول: '+JSON.stringify(fields)+'\nأكواد (أول 40): '+all.slice(0,40).join('، ') });
-  }catch(e){
-    toast('تعذّر حفظ بعض التعديلات: '+e.message,'warn');
+  }
+  const failedSet = new Set(failed);
+  failed.forEach(code=>{
+    const rec = arr.find(r=>Number(r.code)===Number(code)), o = before.get(code);
+    if(rec && o) Object.keys(o).forEach(k=>{ if(o[k]===undefined) delete rec[k]; else rec[k] = o[k]; });
+  });
+  const okCodes = all.filter(c=>!failedSet.has(c));
+  if(okCodes.length) logAudit('bulkEdit', audEntityOf(col), 'تعديل جماعي', { count: okCodes.length, detail: 'الحقول: '+JSON.stringify(fields)+'\nأكواد (أول 40): '+okCodes.slice(0,40).join('، ') });
+  if(failed.length){
+    toast(`❌ ${failed.length} من ${all.length} لم تُحفظ (أكواد: ${failed.slice(0,5).join('، ')}${failed.length>5?'…':''}) — ${explainWriteErr(lastErr)}`, 'warn');
+    rerenderAll();
+    throw writeFail('bulk write failed');
   }
 }
 async function bulkUpdateInvoices(codes, fields){ return bulkUpdateRecords(invoicesCol, INVOICES, codes, fields); }
@@ -1365,7 +1382,7 @@ function toast(msg, kind){
   t.style.background = kind==='warn' ? 'var(--danger)' : 'var(--ink)';
   t.classList.add('show');
   clearTimeout(t._timer);
-  t._timer = setTimeout(()=>t.classList.remove('show'), 3200);
+  t._timer = setTimeout(()=>t.classList.remove('show'), kind==='warn' ? 9000 : 3200);
 }
 function fmtNum(n){ return (Number(n)||0).toLocaleString('en-US',{maximumFractionDigits:2}); }
 
@@ -1433,7 +1450,6 @@ document.getElementById('nav').addEventListener('click', (e)=>{
   if(view==='returns') renderReturnsView();
   if(view==='definitions') renderDefinitions();
   if(view==='reports'){ renderReports(); renderCustomerReport(); }
-  if(view==='fin') renderFin();
   if(view==='users' && isAdmin()) renderUsers();
   if(view==='audit' && isAdmin()) renderAudit();
   if(view==='data' && isAdmin()) renderDateGroups();
@@ -3699,7 +3715,7 @@ function addOneDayISO(iso){
 renderDashboard();
 
 /* ---------- PWA: تسجيل الـ Service Worker وزر التثبيت ---------- */
-const APP_VERSION = '1.9';
+const APP_VERSION = '1.10';
 (function(){
   if('serviceWorker' in navigator && (location.protocol==='https:' || location.hostname==='localhost')){
     window.addEventListener('load', ()=>navigator.serviceWorker.register('sw.js').catch(e=>console.warn('SW', e)));
