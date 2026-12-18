@@ -278,7 +278,7 @@
     .user-badge-email{max-width:90px;}
     .nav-item{padding:9px 9px;font-size:13px;}
   }
-  @media (max-width:1600px){   /* v1.6: عدد البنود زاد (سجل العمليات) فالقايمة بتتحوّل لزر ☰ بدري */
+  @media (max-width:1420px){   /* v1.11: 8 بنود — القايمة الأفقية بتكفي لحد 1420 */: عدد البنود زاد (سجل العمليات) فالقايمة بتتحوّل لزر ☰ بدري */
     .sidebar{padding:0 14px;}
     .menu-btn{display:inline-flex !important;}
     .brand{flex:1;}
@@ -287,6 +287,7 @@
     .nav-item{padding:12px 13px;font-size:14.5px;}
     .nav-item.active::after{display:none;}
   }
+  @media (min-width:700px) and (max-width:1420px){ .nav{inset-inline:auto;inset-inline-start:14px;width:300px;border-radius:0 0 14px 14px;} }
   @media (max-width:1040px){ .main{padding:18px 14px 50px;} }
     /* ---------- PWA / موبايل ---------- */
   html{-webkit-text-size-adjust:100%;}
@@ -3715,7 +3716,7 @@ function addOneDayISO(iso){
 renderDashboard();
 
 /* ---------- PWA: تسجيل الـ Service Worker وزر التثبيت ---------- */
-const APP_VERSION = '1.10';
+const APP_VERSION = '1.11';
 (function(){
   if('serviceWorker' in navigator && (location.protocol==='https:' || location.hostname==='localhost')){
     window.addEventListener('load', ()=>navigator.serviceWorker.register('sw.js').catch(e=>console.warn('SW', e)));
